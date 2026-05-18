@@ -23,19 +23,24 @@ globwatcher/
 ### Data Flow
 
 ```
-GlobWatcher::new("src/**/*.js", opts)
+GlobWatcher::new(Many(["src/**/*.js", "!src/vendor/**"]), opts)
   │
-  ├─ GlobParser.parse("src/**/*.js")
-  │    → base_dir = "src/"
-  │    → pattern  = Regexp("^src/([^/]+/)*[^/]+\.js$")
-  │    → negations → chokidar ignored entries
+  ├─ GlobParser.parse_many([...])
+  │    → positives: [{base="src/", regex=^src/([^/]+/)*[^/]+\.js$}]
+  │    → ignored:   [MatchRecursivePath("src/vendor")]
+  │    (array is COPIED — input not mutated)
   │
-  ├─ chokidar.watch(One("src/"), chokidar_opts)
+  ├─ chokidar.watch(One("src/"), chokidar_opts with merged ignored)
   │
   ├─ watcher.on(All, fn(event) {
-  │      if opts.events.contains(event.name) &&
-  │         pattern.matches(event.path) {
-  │        debouncer.feed(event, now_ms())
+  │      match event.name {
+  │        Ready | Error | Raw =>
+  │          forward directly to GlobWatcher listeners   // bypass debounce/queue
+  │        _ =>
+  │          if opts.events.contains(event.name) &&
+  │             any_pattern.matches(event.path) {
+  │            debouncer.feed(event, now_ms())           // single debouncer for ALL events
+  │          }
   │      }
   │   })
   │
@@ -135,6 +140,8 @@ pub fn Options::default() -> Options
 
 **Note on `ignored`:** JS glob-watcher accepts `Array[String]` (paths). MoonBit uses `Array[Matcher]` directly (e.g. `MatchPath("foo.js")`, `MatchRegex(re)`). Negation globs in the `glob` argument (prefixed with `!`) are automatically converted to `MatchPath` or `MatchRegex` ignored entries.
 
+**Note on null/default overrides:** JS allows `{ ignoreInitial: null }` which does not override the default (JS-specific behavior). MoonBit's strong typing prevents null entirely — users specify `Options::default()` and change only desired fields. No special null-handling needed.
+
 ### Error types
 
 ```moonbit
@@ -167,9 +174,17 @@ Examples:
 "!src/foo.js"  →  negation, base_dir="src/", added to ignored
 ```
 
-When a glob array contains `[A, !B, C]`, positives (`A`, `C`) are watched and
-negations (`!B`) are added to chokidar `ignored`. Re-adding a negated glob
-(i.e. `C` matches what `!B` negates) removes the ignore for that specific path.
+**Array resolution order (mirrors JS behavior):**
+
+Given `[A, !B, C]`, processed left-to-right:
+1. Collect all positive patterns as watch paths
+2. Collect all negation patterns as `ignored` entries
+3. If a later positive pattern `C` resolves to the same path as a negation `!B`, remove `B` from ignored — positive re-add wins
+
+Example: `["fixtures/**/*.js", "!fixtures/changed.js", "fixtures/changed.js"]`
+→ `fixtures/changed.js` IS watched (re-add overrides negation)
+
+**Input array not mutated:** `Many(arr)` copies the input array before processing (mirrors JS `glob.slice()`).
 
 ### Debouncer (debounce.mbt)
 
@@ -188,6 +203,8 @@ fn Debouncer::flush(self : Debouncer, now_ms : Int64) -> @chokidar.Event?
 ```
 
 `flush()` returns the pending event and resets state when `now_ms - last_event >= delay`. Each call to `feed()` resets the timer (i.e. multiple rapid events merge into one).
+
+**One debouncer per watcher, spans all event types.** An `Add` followed by a `Change` within the delay window produces a single callback invocation (with the most recent event). This matches JS behavior where one `debounce(onChange, delay)` is shared across all watched event types.
 
 ### CallbackQueue (queue.mbt)
 
@@ -240,6 +257,13 @@ Behavior:
 | 7 | `"[abc].js"` | char class: `a.js` yes, `d.js` no |
 | 8 | `"!src/foo.js"` | is_negation=true, base=`src/` |
 
+**GlobParser (array + negation resolution):**
+| # | Input | Expected |
+|---|-------|---------|
+| 9 | `["a/**", "!b.js"]` | positives=[a/**], ignored=[MatchPath("b.js")] |
+| 10 | `["a/**", "!b.js", "b.js"]` | positives=[a/**, b.js], ignored=[] (re-add wins) |
+| 11 | `Many(arr)` input | internal array is a copy; original `arr` unchanged |
+
 **Debouncer:**
 | # | Scenario | Expected |
 |---|----------|---------|
@@ -247,6 +271,14 @@ Behavior:
 | 2 | feed at t=0, flush at t=250 (delay=200) | Some(event) |
 | 3 | feed at t=0, feed at t=100, flush at t=250 (delay=200) | None (timer reset) |
 | 4 | feed at t=0, feed at t=100, flush at t=350 (delay=200) | Some(event) |
+
+**Event routing:**
+| # | Scenario | Expected |
+|---|----------|---------|
+| 1 | `Ready` event arrives | forwarded directly to `.on(Ready)` listeners, does NOT go through debounce/queue |
+| 2 | `Error` event arrives | forwarded directly to `.on(Error)` listeners, bypasses debounce/queue |
+| 3 | `Change` event arrives | goes through debounce → queue → cb |
+| 4 | `Add` then `Change` within delay window | single cb invocation (debounce merges both) |
 
 **CallbackQueue:**
 | # | Scenario | Expected |
@@ -273,7 +305,7 @@ All tests use a temp directory with real file operations. Each test creates a `G
 | 9 | allows disabling queue | `Options { queue: false }`, second event while running → dropped |
 | 10 | allows adjusting delay | `Options { delay: 50 }`, change debounce window |
 | 11 | passes ignoreInitial=false to chokidar | existing files trigger cb on first `tick()` |
-| 12 | null options don't override defaults | `Options { ignore_initial: None? }` → default `true` preserved |
+| 12 | null options don't override defaults | N/A in MoonBit (strong typing); equivalent: `Options::default()` with no modification preserves `ignore_initial=true` |
 | 13 | watches exactly given event | `Options { events: [Add] }`, change file → cb NOT called; add file → cb called |
 | 14 | accepts multiple events | `Options { events: [Add, Change] }`, both fire |
 | 15 | can ignore a glob (negation) | `watch([glob, !file])` → changing ignored file does NOT trigger cb |
