@@ -545,3 +545,126 @@ test "GlobWatcher get_watched returns non-empty map" {
   w.close()
   wb_rmtree(root)
 }
+
+///|
+test "GlobWatcher WatchPaths::Many detects events from all patterns" {
+  let root = "./_build/gw-wb-many"
+  wb_rmtree(root)
+  wb_mkdir(root)
+  let opts = {
+    ..Options::default(),
+    delay:          0,
+    ignore_initial: true,
+    cwd:            Some(root),
+    use_polling:    true,
+  }
+  let w = GlobWatcher::new(
+    @chokidar.WatchPaths::Many(["**/*.js", "**/*.ts"]),
+    opts,
+  )
+  let seen : Array[String] = []
+  // Establish baseline with ignore_initial=true
+  w.tick()
+  // Add .js file; polling detects it on the next tick
+  wb_write(root + "/a.js", "js")
+  w.tick(cb=event => seen.push(event.path))
+  // Add .ts file; detected on the following tick
+  wb_write(root + "/b.ts", "ts")
+  w.tick(cb=event => seen.push(event.path))
+  w.close()
+  wb_rmtree(root)
+  assert_true(seen.contains("a.js"))
+  assert_true(seen.contains("b.ts"))
+}
+
+///|
+test "GlobWatcher cwd=None watches relative path" {
+  let root = "./_build/gw-wb-nocwd"
+  wb_rmtree(root)
+  wb_mkdir(root)
+  wb_write(root + "/hello.js", "hi")
+  let opts = {
+    ..Options::default(),
+    delay:          0,
+    ignore_initial: false,
+    cwd:            None,
+    use_polling:    false,
+  }
+  let w = GlobWatcher::new(
+    @chokidar.WatchPaths::One(root + "/**/*.js"),
+    opts,
+  )
+  let seen : Array[String] = []
+  w.tick(cb=event => seen.push(event.path))
+  w.close()
+  wb_rmtree(root)
+  // Event path is relative to process CWD when cwd=None.
+  assert_true(seen.any(fn(p) { p.has_suffix("hello.js") }))
+}
+
+///|
+test "GlobWatcher ignored option excludes via MatchFunction" {
+  let root = "./_build/gw-wb-ignored-opt"
+  wb_rmtree(root)
+  wb_mkdir(root)
+  wb_write(root + "/keep.js", "keep")
+  wb_write(root + "/skip.js", "skip")
+  let opts = {
+    ..Options::default(),
+    delay:          0,
+    ignore_initial: false,
+    cwd:            Some(root),
+    use_polling:    false,
+    ignored: [
+      @chokidar.Matcher::MatchFunction(fn(path, _) { path == "skip.js" }),
+    ],
+  }
+  let w = GlobWatcher::new(@chokidar.WatchPaths::One("**/*.js"), opts)
+  let seen : Array[String] = []
+  w.tick(cb=event => seen.push(event.path))
+  w.close()
+  wb_rmtree(root)
+  assert_true(seen.contains("keep.js"))
+  assert_false(seen.contains("skip.js"))
+}
+
+///|
+test "GlobWatcher depth=0 limits scan to root-level files" {
+  let root = "./_build/gw-wb-depth"
+  wb_rmtree(root)
+  wb_mkdir(root)
+  wb_mkdir(root + "/sub")
+  wb_write(root + "/root.js", "root")
+  wb_write(root + "/sub/deep.js", "deep")
+  let opts = {
+    ..Options::default(),
+    delay:          0,
+    ignore_initial: false,
+    cwd:            Some(root),
+    depth:          0,
+    use_polling:    false,
+  }
+  let w = GlobWatcher::new(@chokidar.WatchPaths::One("**/*.js"), opts)
+  let seen : Array[String] = []
+  w.tick(cb=event => seen.push(event.path))
+  w.close()
+  wb_rmtree(root)
+  assert_true(seen.contains("root.js"))
+  assert_false(seen.contains("sub/deep.js"))
+}
+
+///|
+test "Debouncer last event in window replaces earlier event" {
+  let d = Debouncer::new(100)
+  let e1 = wb_event(@chokidar.EventName::Change, "a.js")
+  let e2 = wb_event(@chokidar.EventName::Change, "b.js")
+  let t0 : UInt64 = 1000UL
+  d.feed(e1, t0)
+  d.feed(e2, t0)
+  // Before delay elapses → nothing
+  assert_true(d.flush(t0 + 50UL) is None)
+  // After delay → last event wins
+  let result = d.flush(t0 + 200UL)
+  assert_true(result is Some(_))
+  assert_eq(result.unwrap().path, "b.js")
+}

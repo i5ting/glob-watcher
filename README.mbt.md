@@ -77,6 +77,12 @@ fn run() -> Unit raise @globwatcher.GlobWatcherError {
 | `loop_interval` | `Int` | `10` | Polling interval for the run loop in ms |
 | `use_polling` | `Bool` | `true` | Use polling instead of native fs events |
 
+## Debounce semantics
+
+Within a debounce window, each new event **replaces** the pending one. When the window closes, the callback fires exactly once with the most-recent event. This is the correct behaviour for "trigger a rebuild" use cases — the build tool (webpack, esbuild, tsc) performs its own incremental scan and does not depend on the watcher enumerating every changed path.
+
+If you need to react to multiple simultaneous changes, decrease `delay` or use `tick()` in a custom loop where you post-process `file_events` yourself.
+
 ## Glob syntax
 
 | Pattern | Matches |
@@ -88,6 +94,13 @@ fn run() -> Unit raise @globwatcher.GlobWatcherError {
 
 Negation patterns (`!`) are converted to chokidar `ignored` matchers.
 A later positive that matches a negation cancels the negation (re-add semantics).
+
+### `cwd` and event paths
+
+When `cwd` is set, `event.path` in the callback is **relative to `cwd`** (e.g. `src/index.ts`).
+When `cwd` is `None`, `event.path` reflects the path as seen by the OS (relative to the process working directory).
+
+`cwd` also sets the base for relative glob patterns: `cwd = Some("src")` + `"**/*.ts"` watches the `src/` directory and reports paths like `util/parser.ts`.
 
 ## API
 
