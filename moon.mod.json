@@ -1,5 +1,5 @@
 {
-  "name": "i5ting/globwatcher",
+  "name": "i5ting/glob-watcher",
   "version": "0.1.0",
   "deps": {
     "i5ting/chokidar": "0.1.0"

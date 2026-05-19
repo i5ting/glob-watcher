@@ -1,5 +1,5 @@
 import {
-  "i5ting/globwatcher",
+  "i5ting/glob-watcher" @globwatcher,
   "i5ting/chokidar",
 }
 

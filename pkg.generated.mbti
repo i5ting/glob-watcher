@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "i5ting/globwatcher"
+package "i5ting/glob-watcher"
 
 import {
   "i5ting/chokidar",

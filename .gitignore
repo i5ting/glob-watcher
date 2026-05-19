@@ -2,3 +2,8 @@
 _build/
 .mooncakes/
 .moonagent/
+# reference material — not part of the published package
+glob-watcher-master/
+# development artefacts
+docs/
+AGENTS.md
