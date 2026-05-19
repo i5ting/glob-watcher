@@ -1,4 +1,4 @@
-# i5ting/globwatcher
+# i5ting/glob-watcher
 
 Glob-pattern file watcher for MoonBit native — debounced, queue-aware, chokidar-backed.
 
@@ -14,34 +14,50 @@ Glob-pattern file watcher for MoonBit native — debounced, queue-aware, chokida
 ## Installation
 
 ```bash
-moon add i5ting/globwatcher
+moon add i5ting/glob-watcher
 ```
+
+Because the package name contains a hyphen, set an explicit alias in `moon.pkg`:
+
+```
+import {
+  "i5ting/glob-watcher" @glob_watcher,
+  "i5ting/chokidar",
+}
+options(
+  "warn-list": "-29",
+)
+```
+
+Then use `@glob_watcher.` in your source files.
 
 ## Quick start
 
 ```moonbit
 fn main {
   try {
-    @globwatcher.watch(
+    @glob_watcher.watch(
       @chokidar.WatchPaths::One("**/*.{js,ts}"),
-      @globwatcher.Options::default(),
+      @glob_watcher.Options::default(),
       event => println(event.name.to_string() + " " + event.path),
     )
   } catch {
-    @globwatcher.GlobError(msg)  => println("glob error: "  + msg)
-    @globwatcher.SetupError(msg) => println("setup error: " + msg)
+    @glob_watcher.GlobError(msg)  => println("glob error: "  + msg)
+    @glob_watcher.SetupError(msg) => println("setup error: " + msg)
   }
 }
 ```
 
 `watch` blocks until SIGINT/SIGTERM.
 
-## Advanced usage
+## More examples
+
+### Watch with custom options
 
 ```moonbit
-fn run() -> Unit raise @globwatcher.GlobWatcherError {
-  let opts = @globwatcher.Options::{
-    ..@globwatcher.Options::default(),
+fn run() -> Unit raise @glob_watcher.GlobWatcherError {
+  let opts = @glob_watcher.Options::{
+    ..@glob_watcher.Options::default(),
     delay:          300,          // ms to debounce
     queue:          true,         // queue events while callback runs
     ignore_initial: true,         // skip pre-existing files
@@ -49,7 +65,7 @@ fn run() -> Unit raise @globwatcher.GlobWatcherError {
     cwd:            Some("src"),  // resolve relative globs from here
   }
 
-  let w = @globwatcher.GlobWatcher::new(
+  let w = @glob_watcher.GlobWatcher::new(
     @chokidar.WatchPaths::Many(["**/*.ts", "!**/*.d.ts"]),
     opts,
   )
@@ -60,6 +76,50 @@ fn run() -> Unit raise @globwatcher.GlobWatcherError {
   w.run(cb=event =>
     println(event.name.to_string() + " " + event.path)
   )
+}
+```
+
+### Watch only specific event types
+
+```moonbit
+fn watch_adds_only() -> Unit raise @glob_watcher.GlobWatcherError {
+  let opts = @glob_watcher.Options::{
+    ..@glob_watcher.Options::default(),
+    events: [@chokidar.EventName::Add],  // fire only on new files
+  }
+  @glob_watcher.watch(
+    @chokidar.WatchPaths::One("uploads/**"),
+    opts,
+    event => println("new file: " + event.path),
+  )
+}
+```
+
+### Custom loop with `tick`
+
+Use `tick` when you need to interleave watching with other work:
+
+```moonbit
+fn custom_loop(w : @glob_watcher.GlobWatcher) -> Unit raise @glob_watcher.GlobWatcherError {
+  loop {
+    // drive one debounce+queue cycle
+    w.tick(cb=event => println("changed: " + event.path))
+    // ... do other work here ...
+  }
+}
+```
+
+### Inspect watched paths
+
+```moonbit
+fn show_watched(w : @glob_watcher.GlobWatcher) -> Unit {
+  let dirs = w.get_watched()
+  for dir, files in dirs {
+    println(dir + ":")
+    for f in files {
+      println("  " + f)
+    }
+  }
 }
 ```
 
@@ -188,13 +248,15 @@ pub(all) suberror GlobWatcherError {
 }
 ```
 
-## Running the demo
+## Running the examples
 
 ```bash
+# basic demo — watch **/*.{js,ts} and print each change
 moon run cmd/main --target native
-```
 
-Watches `**/*.{js,ts}` in the current directory and prints each change.
+# build-trigger demo — watch src/**/*.ts and simulate a rebuild
+moon run cmd/rebuild --target native
+```
 
 ## Building
 
